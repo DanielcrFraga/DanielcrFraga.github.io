@@ -44,7 +44,7 @@
             0%, 100% { box-shadow: 0 8px 0 #4c1d95, 0 12px 28px rgba(139, 92, 246, 0.55); }
             50% { box-shadow: 0 8px 0 #4c1d95, 0 16px 38px rgba(168, 85, 247, 0.85); }
         }
-        .play-btn-glow { animation: pulseGlow 2.4s ease-in-out infinite; }
+        .play-btn-glow { animation: pulseGlow 2.4s ease-in-out infinite, btnWiggle 4s ease-in-out infinite; }
 
         .color-option {
             width: 44px;
@@ -191,6 +191,16 @@
         }
         .menu-tile:hover{transform:translateY(-3px) scale(1.05);filter:brightness(1.07);}
         .menu-tile:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.4);}
+
+        @keyframes btnWiggle { 0%,86%,100%{rotate:0deg;scale:1} 89%{rotate:-2.5deg;scale:1.05} 92%{rotate:2.5deg;scale:1.05} 95%{rotate:-1deg;scale:1.02} }
+        @keyframes bobY { 0%,100%{translate:0 0} 50%{translate:0 -5px} }
+        @keyframes titleShine { 0%{background-position:50% 0%} 100%{background-position:50% 100%} }
+        @keyframes titleBounce { 0%,100%{transform:scale(1) rotate(-1deg)} 50%{transform:scale(1.04) rotate(1deg)} }
+        #menuScreen h1 { background-size:100% 260%; animation: titleShine 2.6s ease-in-out infinite alternate, titleBounce 3.4s ease-in-out infinite; }
+        .side-btn, .menu-tile { animation: bobY 2.8s ease-in-out infinite; }
+        .side-btn:nth-child(2) { animation-delay: -1.2s; }
+        .menu-tile:nth-child(2) { animation-delay: -0.9s; }
+        @media (prefers-reduced-motion: reduce) { #menuScreen h1, .side-btn, .menu-tile, .play-btn-glow { animation: none; } }
     </style>
 </head>
 
@@ -201,6 +211,7 @@
 <!-- HOME / MENU -->
 <div id="menuScreen" class="home-bg absolute inset-0 z-30 flex flex-col justify-between overflow-y-auto transition-opacity duration-300 text-white" style="touch-action:pan-y">
     <div class="home-grid-overlay absolute inset-0 pointer-events-none"></div>
+    <canvas id="menuBg" class="absolute inset-0 w-full h-full pointer-events-none" style="z-index:0"></canvas>
 
     <!-- TOP BAR -->
     <div class="relative z-10 flex items-center justify-between gap-2 px-3 sm:px-6 py-3" style="padding-top:max(.85rem,env(safe-area-inset-top))">
@@ -444,11 +455,6 @@
                 </div>
             </div>
 
-            <!-- CONTADOR DE FPS -->
-            <div class="inline-flex items-center gap-2 bg-[#0b2410]/75 border border-green-700/40 px-2.5 py-1 rounded-lg text-[10px] font-mono text-green-300 w-fit">
-                <span id="fpsCounter">60 FPS</span>
-            </div>
-
             <div id="timerChip" class="chip hidden w-fit" style="border-color:#f87171"></div>
             <div id="powerChips"></div>
             <div id="killFeedList" class="flex flex-col gap-1 items-start max-w-[230px]"></div>
@@ -632,6 +638,8 @@ let killFeed = [];
 let frameCounter = 0;
 let lastFrameTime = performance.now();
 let fpsSmooth = 60;
+let shake = 0; // tremor de câmera (kills / morte)
+let zoneOn = false, zoneHalf = 2500, zoneCx = 2500, zoneCy = 2500, zoneT = 0, zoneSig = "";
 
 /* =========================
    SISTEMA DE 7 EMOJIS
@@ -872,6 +880,172 @@ let customPalette = {
 const ALL_SNAKE_PALETTES = [...SOLID_COLORS, ...NEON_COLORS, ...SPECIAL_COLORS];
 let activeTab = "solid";
 let selectedPalette = SOLID_COLORS[0];
+/* MÁSCARAS EXTRAS (desenhos originais) */
+const HB = (c, x, y, rx, ry, f, rot) => { c.fillStyle = f; c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, 6.2832); c.fill(); c.stroke(); };
+const HAT_EXTRA = {
+    squid(c, x, b, r) {
+        c.fillStyle = "#f43f5e";
+        c.beginPath(); c.moveTo(x, b - r * 1.55); c.quadraticCurveTo(x + r * 0.85, b - r * 0.9, x + r * 0.7, b + r * 0.05);
+        c.lineTo(x - r * 0.7, b + r * 0.05); c.quadraticCurveTo(x - r * 0.85, b - r * 0.9, x, b - r * 1.55); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = "#fb7185";
+        [-1, 1].forEach(s => { c.beginPath(); c.moveTo(x + s * r * 0.15, b - r * 1.45); c.lineTo(x + s * r * 0.85, b - r * 1.0); c.lineTo(x + s * r * 0.3, b - r * 0.9); c.closePath(); c.fill(); c.stroke(); });
+        c.fillStyle = "#f43f5e";
+        [-0.55, -0.2, 0.2, 0.55].forEach(d => { c.beginPath(); c.roundRect(x + d * r - r * 0.1, b - r * 0.05, r * 0.2, r * 0.42, r * 0.1); c.fill(); c.stroke(); });
+        c.fillStyle = "#fecdd3";
+        [[-0.2, -0.8], [0.22, -0.5]].forEach(([dx, dy]) => { c.beginPath(); c.arc(x + dx * r, b + dy * r, r * 0.1, 0, 6.2832); c.fill(); });
+    },
+    spider(c, x, b, r) {
+        const cy = b - r * 0.45;
+        c.lineCap = "round"; c.lineWidth = Math.max(1.5, r * 0.1);
+        [-1, 1].forEach(s => { for (let i = 0; i < 4; i++) {
+            const ay = (i - 1.5) * r * 0.35;
+            c.beginPath(); c.moveTo(x, cy); c.quadraticCurveTo(x + s * r * 0.5, cy + ay - r * 0.35, x + s * r * 0.9, cy + ay + r * 0.1); c.stroke();
+        } });
+        c.lineWidth = Math.max(2, r * 0.12);
+        c.fillStyle = "#581c87"; c.beginPath(); c.arc(x, cy - r * 0.2, r * 0.38, 0, 6.2832); c.fill(); c.stroke();
+        c.fillStyle = "#18181b"; c.beginPath(); c.arc(x, cy + r * 0.2, r * 0.26, 0, 6.2832); c.fill(); c.stroke();
+        c.fillStyle = "#fff";
+        [-1, 1].forEach(s => { c.beginPath(); c.arc(x + s * r * 0.1, cy + r * 0.15, r * 0.07, 0, 6.2832); c.fill(); });
+    },
+    robot(c, x, b, r) {
+        c.strokeStyle = "#081c0d";
+        c.beginPath(); c.moveTo(x, b - r * 1.05); c.lineTo(x, b - r * 1.45); c.stroke();
+        c.fillStyle = "#ef4444"; c.beginPath(); c.arc(x, b - r * 1.5, r * 0.15, 0, 6.2832); c.fill(); c.stroke();
+        c.fillStyle = "#94a3b8"; c.beginPath(); c.arc(x, b - r * 0.1, r * 0.95, Math.PI, 0); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = "#38bdf8"; c.beginPath(); c.roundRect(x - r * 0.7, b - r * 0.58, r * 1.4, r * 0.36, r * 0.15); c.fill(); c.stroke();
+        c.fillStyle = "#e0f2fe"; c.fillRect(x - r * 0.5, b - r * 0.5, r * 0.4, r * 0.08);
+    },
+    ninja(c, x, b, r) {
+        c.fillStyle = "#dc2626";
+        [-1, 1].forEach(s => { c.beginPath(); c.moveTo(x - r * 0.9, b + r * 0.2); c.lineTo(x - r * 1.6, b + r * (0.2 + s * 0.35)); c.lineTo(x - r * 0.9, b + r * 0.4); c.closePath(); c.fill(); c.stroke(); });
+        c.beginPath(); c.roundRect(x - r * 0.95, b - r * 0.05, r * 1.9, r * 0.45, r * 0.12); c.fill(); c.stroke();
+        c.fillStyle = "#cbd5e1"; c.beginPath(); c.roundRect(x - r * 0.4, b + r * 0.02, r * 0.8, r * 0.3, r * 0.08); c.fill(); c.stroke();
+    },
+    crown(c, x, b, r) {
+        c.fillStyle = "#facc15"; c.beginPath();
+        c.moveTo(x - r * 0.8, b + r * 0.05); c.lineTo(x - r * 0.8, b - r * 0.85); c.lineTo(x - r * 0.4, b - r * 0.45); c.lineTo(x, b - r * 1.05);
+        c.lineTo(x + r * 0.4, b - r * 0.45); c.lineTo(x + r * 0.8, b - r * 0.85); c.lineTo(x + r * 0.8, b + r * 0.05); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = "#ef4444"; c.beginPath(); c.arc(x, b - r * 0.3, r * 0.14, 0, 6.2832); c.fill();
+    },
+    wizard(c, x, b, r) {
+        c.fillStyle = "#6d28d9"; c.beginPath(); c.moveTo(x, b - r * 2.0); c.lineTo(x + r * 0.7, b - r * 0.1); c.lineTo(x - r * 0.7, b - r * 0.1); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = "#5b21b6"; c.beginPath(); c.ellipse(x, b - r * 0.08, r * 1.2, r * 0.28, 0, 0, 6.2832); c.fill(); c.stroke();
+        c.fillStyle = "#fde047";
+        [[-0.1, -0.95, 0.12], [0.2, -0.5, 0.1]].forEach(([dx, dy, k]) => { c.beginPath(); c.arc(x + dx * r, b + dy * r, r * k, 0, 6.2832); c.fill(); });
+    },
+    pirate(c, x, b, r) {
+        c.fillStyle = "#18181b"; c.beginPath(); c.moveTo(x - r * 1.15, b);
+        c.quadraticCurveTo(x, b - r * 1.9, x + r * 1.15, b); c.quadraticCurveTo(x, b + r * 0.3, x - r * 1.15, b); c.closePath(); c.fill(); c.stroke();
+        c.fillStyle = "#f8fafc"; c.beginPath(); c.arc(x, b - r * 0.45, r * 0.24, 0, 6.2832); c.fill();
+        c.fillStyle = "#18181b";
+        [-1, 1].forEach(s => { c.beginPath(); c.arc(x + s * r * 0.09, b - r * 0.48, r * 0.05, 0, 6.2832); c.fill(); });
+    }
+};
+/* ROSTOS TEMÁTICOS: desenhados na própria cabeça da cobra, girando junto com ela */
+const FF = (c, r, col) => {
+    c.fillStyle = col; c.beginPath(); c.arc(0, 0, r * 0.94, 0, 6.2832); c.fill();
+    c.save();
+    c.globalAlpha = 0.22; c.strokeStyle = "#000"; c.lineWidth = r * 0.14; c.beginPath(); c.arc(0, 0, r * 0.88, 0, 6.2832); c.stroke();
+    c.globalAlpha = 0.22; c.fillStyle = "#fff"; c.beginPath(); c.ellipse(-r * 0.1, -r * 0.42, r * 0.4, r * 0.17, -0.5, 0, 6.2832); c.fill();
+    c.restore();
+};
+const HS = (c, x, y, rx, ry, f, rot) => { c.fillStyle = f; c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, 6.2832); c.fill(); };
+const spikes = (c, r, col, a0, n, step, len) => {
+    c.fillStyle = col;
+    for (let i = 0; i < n; i++) {
+        const a = a0 + (i - (n - 1) / 2) * step;
+        c.beginPath(); c.moveTo(Math.cos(a - 0.17) * r * 0.88, Math.sin(a - 0.17) * r * 0.88);
+        c.lineTo(Math.cos(a) * r * len, Math.sin(a) * r * len); c.lineTo(Math.cos(a + 0.17) * r * 0.88, Math.sin(a + 0.17) * r * 0.88);
+        c.closePath(); c.fill(); c.stroke();
+    }
+};
+const horns = (c, r, col) => [-1, 1].forEach(s => {
+    c.fillStyle = col; c.beginPath(); c.moveTo(r * 0.1, s * r * 0.5);
+    c.quadraticCurveTo(-r * 0.45, s * r * 1.2, -r * 1.3, s * r * 1.0);
+    c.quadraticCurveTo(-r * 0.7, s * r * 0.7, -r * 0.5, s * r * 0.25); c.closePath(); c.fill(); c.stroke();
+});
+const ears = (c, r, x, rad, outer, inner) => [-1, 1].forEach(s => { HB(c, x, s * r * 0.95, rad, rad, outer); HS(c, x, s * r * 0.95, rad * 0.55, rad * 0.55, inner); });
+const FACE_EXTRA = {
+    lizard(c, r) {
+        spikes(c, r, "#4d7c0f", Math.PI, 5, 0.4, 1.28);
+        FF(c, r, "#84cc16");
+        HS(c, r * 0.5, 0, r * 0.4, r * 0.55, "#bef264");
+        [-1, 1].forEach(s => { HS(c, r * 0.38, s * r * 0.43, r * 0.32, r * 0.32, "#a3e635"); HS(c, -r * 0.3, s * r * 0.4, r * 0.12, r * 0.12, "#4d7c0f"); HS(c, -r * 0.6, s * r * 0.18, r * 0.09, r * 0.09, "#4d7c0f"); HS(c, r * 0.85, s * r * 0.12, r * 0.05, r * 0.05, "#14532d"); });
+        c.strokeStyle = "#4d7c0f"; c.beginPath(); c.moveTo(-r * 0.85, 0); c.lineTo(-r * 0.15, 0); c.stroke();
+    },
+    rat(c, r) {
+        ears(c, r, -r * 0.15, r * 0.44, "#9ca3af", "#fda4af");
+        FF(c, r, "#9ca3af");
+        HS(c, r * 0.62, 0, r * 0.38, r * 0.34, "#fbcfe8");
+        c.lineWidth = 1.5; c.beginPath();
+        [-1, 1].forEach(s => [-0.3, 0, 0.3].forEach(k => { c.moveTo(r * 0.8, s * r * 0.14); c.lineTo(r * 1.3, s * r * (0.2 + k * 1.2)); })); c.stroke();
+        HS(c, r * 0.9, 0, r * 0.12, r * 0.1, "#f472b6");
+        c.fillStyle = "#fff"; c.lineWidth = 1.5; [-0.14, 0.02].forEach(y => { c.beginPath(); c.roundRect(r * 0.92, y * r, r * 0.2, r * 0.12, r * 0.03); c.fill(); c.stroke(); });
+    },
+    bear(c, r) {
+        ears(c, r, -r * 0.05, r * 0.36, "#92400e", "#fcd9a8");
+        FF(c, r, "#92400e");
+        HS(c, r * 0.68, 0, r * 0.36, r * 0.3, "#fcd9a8");
+        HS(c, r * 0.92, 0, r * 0.1, r * 0.08, "#451a03");
+        c.strokeStyle = "#451a03"; c.lineWidth = 1.5; c.beginPath(); c.moveTo(r * 0.92, r * 0.06); c.lineTo(r * 0.8, r * 0.16); c.moveTo(r * 0.92, -r * 0.06); c.lineTo(r * 0.8, -r * 0.16); c.stroke();
+    },
+    dragon(c, r) {
+        horns(c, r, "#fde68a");
+        spikes(c, r, "#991b1b", Math.PI, 3, 0.42, 1.3);
+        FF(c, r, "#dc2626");
+        c.strokeStyle = "#991b1b"; c.lineWidth = r * 0.08;
+        for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(-r * 0.75 + i * r * 0.22, 0, r * 0.2, 1.57, 4.71); c.stroke(); }
+        c.strokeStyle = "#fde047"; c.lineWidth = r * 0.12; c.beginPath();
+        [-1, 1].forEach(s => { c.moveTo(r * 0.05, s * r * 0.78); c.lineTo(r * 0.62, s * r * 0.22); }); c.stroke();
+        [-1, 1].forEach(s => HS(c, r * 0.88, s * r * 0.12, r * 0.06, r * 0.06, "#450a0a"));
+    },
+    jaguar(c, r) {
+        ears(c, r, -r * 0.1, r * 0.34, "#f59e0b", "#18181b");
+        FF(c, r, "#f59e0b");
+        HS(c, r * 0.68, 0, r * 0.34, r * 0.32, "#fef3c7");
+        [[-0.55, 0.25], [-0.5, -0.3], [-0.15, 0], [0.0, 0.72], [0.0, -0.72], [-0.8, 0], [0.55, 0.62], [0.55, -0.62]].forEach(([x, y]) => HS(c, x * r, y * r, r * 0.09, r * 0.09, "#18181b"));
+        c.strokeStyle = "#18181b"; c.lineWidth = r * 0.07; c.beginPath();
+        [-1, 1].forEach(s => { c.moveTo(r * 0.42, s * r * 0.62); c.lineTo(r * 0.72, s * r * 0.5); }); c.stroke();
+        HS(c, r * 0.92, 0, r * 0.09, r * 0.07, "#18181b");
+    },
+    skull(c, r) {
+        FF(c, r, "#f1f5f9");
+        HS(c, r * 0.38, -r * 0.43, r * 0.28, r * 0.35, "#18181b", 0.5);
+        HS(c, r * 0.38, r * 0.43, r * 0.21, r * 0.25, "#18181b", -0.4);
+        c.fillStyle = "#18181b"; c.beginPath(); c.moveTo(r * 0.7, -r * 0.08); c.lineTo(r * 0.7, r * 0.08); c.lineTo(r * 0.54, 0); c.closePath(); c.fill();
+        c.strokeStyle = "#475569"; c.lineWidth = 1.5;
+        for (let i = -3; i <= 3; i++) { c.beginPath(); c.rect(r * 0.76, i * r * 0.11 - r * 0.05, r * 0.15, r * 0.1); c.stroke(); }
+        c.beginPath(); c.moveTo(-r * 0.75, -r * 0.45); c.lineTo(-r * 0.4, -r * 0.2); c.lineTo(-r * 0.55, 0); c.lineTo(-r * 0.3, r * 0.2); c.stroke();
+    },
+    gdragon(c, r) {
+        spikes(c, r, "#4ade80", 1.75, 3, 0.3, 1.5); spikes(c, r, "#4ade80", -1.75, 3, 0.3, 1.5);
+        horns(c, r, "#14532d");
+        spikes(c, r, "#14532d", Math.PI, 3, 0.4, 1.25);
+        FF(c, r, "#16a34a");
+        c.strokeStyle = "#14532d"; c.lineWidth = r * 0.08;
+        for (let i = 0; i < 4; i++) { c.beginPath(); c.arc(-r * 0.75 + i * r * 0.22, 0, r * 0.2, 1.57, 4.71); c.stroke(); }
+        [-1, 1].forEach(s => {
+            c.globalAlpha = 0.5; HS(c, r * 0.38, s * r * 0.43, r * 0.55, r * 0.55, "#bef264"); c.globalAlpha = 1;
+            HS(c, r * 0.38, s * r * 0.43, r * 0.3, r * 0.3, "#a3e635"); HS(c, r * 0.88, s * r * 0.12, r * 0.05, r * 0.05, "#052e16");
+        });
+    },
+    chain(c, r) {
+        spikes(c, r, "#d1d5db", Math.PI, 7, 0.42, 1.3);
+        [-1, 1].forEach(s => { HB(c, 0, s * r * 1.02, r * 0.2, r * 0.12, "#e5e7eb", 1.5708); HB(c, 0, s * r * 1.22, r * 0.2, r * 0.12, "#9ca3af", 1.5708); });
+        FF(c, r, "#6b7280");
+        for (let i = 0; i < 8; i++) { const a = (i / 8) * 6.2832; HB(c, Math.cos(a) * r * 0.72, Math.sin(a) * r * 0.72, r * 0.2, r * 0.11, i % 2 ? "#9ca3af" : "#e5e7eb", a + 1.5708); }
+        for (let i = -1; i <= 1; i++) HB(c, -r * 0.2, i * r * 0.3, r * 0.11, r * 0.19, i % 2 ? "#9ca3af" : "#e5e7eb");
+    },
+};
+function faceFx(c, type, r) {
+    const f = FACE_EXTRA[type]; if (!f) return;
+    c.save(); c.strokeStyle = "#081c0d"; c.lineWidth = Math.max(1.5, r * 0.1); c.lineJoin = "round"; c.lineCap = "round";
+    f(c, r); c.restore();
+}
+function drawFace(c, type, x, y, r, ang) {
+    if (!FACE_EXTRA[type]) return;
+    c.save(); c.translate(x, y); c.rotate(ang || 0); faceFx(c, type, r); c.restore();
+}
 let selectedHat = (() => { try { return localStorage.getItem("slither_hat") || "none"; } catch (e) { return "none"; } })();
 
 /* =========================
@@ -888,7 +1062,6 @@ const playerNameInput = document.getElementById("playerName");
 const hudScore = document.getElementById("hudScore");
 const hudKills = document.getElementById("hudKills");
 const hudKillsCard = document.getElementById("hudKillsCard");
-const fpsCounter = document.getElementById("fpsCounter");
 const killFeedList = document.getElementById("killFeedList");
 const killBannerContainer = document.getElementById("killBannerContainer");
 const finalScore = document.getElementById("finalScore");
@@ -1016,6 +1189,7 @@ function drawPreview() {
     const headSprite = getCircleSprite(selectedPalette.head, selectedPalette.isNeon, "#081c0d", 2.5);
     const headDrawSize = headR * 2 * headSprite.ratio;
     previewCtx.drawImage(headSprite.canvas, headX - headDrawSize / 2, headY - headDrawSize / 2, headDrawSize, headDrawSize);
+    drawFace(previewCtx, selectedHat, headX, headY, headR, 0);
 
     [-7, 7].forEach(sideY => {
         previewCtx.beginPath();
@@ -1135,8 +1309,10 @@ function renderKillFeed() {
 
 function registerKill(killer, victim) {
     if (!killer || !victim || !victim.alive || killer === victim || victim.fx.shield > 0) return;
+    if (killer.isPlayer) shake = Math.max(shake, 9);
     killer.kills = (killer.kills || 0) + 1;
     killer.thugLifeTimer = 5;
+    if (!killer.isPlayer) killer.sendEmote(Math.random() < 0.65 ? 3 : 5);
 
     const now = Date.now();
     killer.killStreak = (now - (killer.lastKillTime || 0) < 8000) ? (killer.killStreak || 0) + 1 : 1;
@@ -1445,6 +1621,7 @@ class Snake {
             if (this.emoteTimer <= 0 && Math.random() < 0.0008 * step) {
                 this.sendEmote(((Math.random() * EMOTE_DATA.length) | 0) + 1);
             }
+            this.scareCd = Math.max(0, (this.scareCd || 0) - dt);
 
             const difficulty = Math.min(1.0, Math.max(0.1, this.score / 220));
             const decisionFreq = Math.floor(60 - difficulty * 45);
@@ -1475,10 +1652,48 @@ class Snake {
                     }
                 }
                 this.aiTargetFood = closest;
+                if (this.score > 400 && !(this.coilT > 0)) {
+                    let prey = null, pd = 380 * 380;
+                    for (let i = 0; i < snakes.length; i++) {
+                        const o = snakes[i];
+                        if (o === this || !o.alive || o.score > this.score * 0.4) continue;
+                        const dx = o.x - this.x, dy = o.y - this.y, d = dx * dx + dy * dy;
+                        if (d < pd) { pd = d; prey = o; }
+                    }
+                    if (prey) { this.coilTarget = prey; this.coilT = 6; this.coilDir = Math.random() < 0.5 ? -1 : 1; }
+                }
             }
 
             if (this.aiTargetFood) {
                 this.targetAngle = Math.atan2(this.aiTargetFood.y - this.y, this.aiTargetFood.x - this.x);
+            }
+
+            let aggro = 0;
+            if (this.coilT > 0) {
+                this.coilT -= dt;
+                const p = this.coilTarget;
+                if (!p || !p.alive || p.score > this.score * 0.5) this.coilT = 0;
+                else {
+                    const dx = p.x - this.x, dy = p.y - this.y, dist = Math.hypot(dx, dy) || 1;
+                    this.targetAngle = Math.atan2(dy, dx) + this.coilDir * Math.max(0.35, Math.min(1.9, 1.57 * 110 / dist));
+                    if (dist > 240) aggro = 1;
+                }
+            } else if (this.score > 150 && player && player.alive) {
+                this.huntCd = (this.huntCd || 0) - dt;
+                const dx = player.x - this.x, dy = player.y - this.y, dist = Math.hypot(dx, dy) || 1;
+                if (this.hunting > 0) {
+                    this.hunting -= dt;
+                    if (dist > 1000) this.hunting = 0;
+                    else {
+                        const frames = dist / (BOOST_SPEED * speedMul);
+                        const ahead = Math.min(450, BASE_SPEED * speedMul * frames * 0.9);
+                        const ix = player.x + Math.cos(player.angle) * ahead, iy = player.y + Math.sin(player.angle) * ahead;
+                        this.targetAngle = Math.atan2(iy - this.y, ix - this.x);
+                        aggro = 1;
+                    }
+                } else if (this.huntCd <= 0 && dist < 900 && this.score > player.score * 0.6 && Math.random() < 0.03 * step) {
+                    this.hunting = 2.5; this.huntCd = 9;
+                }
             }
 
             const margin = 350;
@@ -1486,6 +1701,10 @@ class Snake {
             else if (this.x > WORLD_SIZE - margin) this.targetAngle = Math.PI;
             if (this.y < margin) this.targetAngle = Math.PI / 2;
             else if (this.y > WORLD_SIZE - margin) this.targetAngle = -Math.PI / 2;
+            if (zoneOn) {
+                const lim = zoneHalf - 300;
+                if (Math.abs(this.x - zoneCx) > lim || Math.abs(this.y - zoneCy) > lim) this.targetAngle = Math.atan2(zoneCy - this.y, zoneCx - this.x);
+            }
 
             let danger = false;
             for (let i = 0; i < obstacles.length; i++) {
@@ -1514,6 +1733,7 @@ class Snake {
                         if (dx * dx + dy * dy < avoidDistSq) {
                             danger = true;
                             this.targetAngle = Math.atan2(this.y - seg.y, this.x - seg.x) + randomRange(-0.5, 0.5);
+                            if (other.isPlayer && dx * dx + dy * dy < 4900 && this.scareCd <= 0) { this.sendEmote(2); this.scareCd = 6; }
                             break;
                         }
                     }
@@ -1524,6 +1744,7 @@ class Snake {
             if (difficulty > 0.4 && danger && this.score > 25 && Math.random() < 0.25) {
                 currentSpeed = BOOST_SPEED;
             }
+            if (aggro && !danger) currentSpeed = BOOST_SPEED;
         }
 
         const angleDiff = Math.atan2(Math.sin(this.targetAngle - this.angle), Math.cos(this.targetAngle - this.angle));
@@ -1539,6 +1760,11 @@ class Snake {
                 this.y = Math.min(WORLD_SIZE, Math.max(0, this.y));
                 this.angle += Math.PI; this.targetAngle = this.angle;
             } else { this.die(); return; }
+        }
+
+        if (zoneOn && (Math.abs(this.x - zoneCx) > zoneHalf || Math.abs(this.y - zoneCy) > zoneHalf)) {
+            if (this.fx.shield > 0) { this.angle = Math.atan2(zoneCy - this.y, zoneCx - this.x); this.targetAngle = this.angle; }
+            else { this.die(); return; }
         }
 
         let targetX = this.x;
@@ -1688,6 +1914,7 @@ class Snake {
             const headSprite = getPaletteSprites(this.palette).head;
             const headDrawSize = headRadius * 2 * headSprite.ratio;
             context.drawImage(headSprite.canvas, -headDrawSize * 0.5, -headDrawSize * 0.5, headDrawSize, headDrawSize);
+            if (this.face) faceFx(context, this.face, headRadius);
 
             const eyePositions = [-headRadius * 0.43, headRadius * 0.43];
 
@@ -1817,6 +2044,7 @@ class Snake {
     die() {
         if (!this.alive || this.fx.shield > 0) return;
         this.alive = false;
+        if (this.isPlayer) shake = 16;
 
         spawnParticles(this.x, this.y, this.palette.head, 16, 6);
 
@@ -1864,7 +2092,7 @@ class Snake {
                 hud.classList.add("hidden");
                 gameOverScreen.classList.remove("hidden");
             }, 500);
-        } else {
+        } else if (!zoneOn) {
             const sid = sessionId;
             setTimeout(() => {
                 if (gameState !== "PLAYING" || sid !== sessionId) return;
@@ -1898,7 +2126,8 @@ const MODES = {
     classic: { name: "🐍 Clássico", desc: "10 bots, Rei Dourado e eventos.", bots: 10, speed: 1, time: 0, boss: true, pu: 6, pumax: 8, ev: 50 },
     time:    { name: "⏱️ Contra o Tempo", desc: "3 minutos: faça o máximo de pontos!", bots: 10, speed: 1, time: 180, boss: true, pu: 5, pumax: 10, ev: 40 },
     chaos:   { name: "🔥 Caos", desc: "16 bots, mais rápido e power-ups por tudo.", bots: 16, speed: 1.2, time: 0, boss: true, pu: 1.5, pumax: 18, ev: 20 },
-    zen:     { name: "🧘 Treino", desc: "Sem bots: pratique à vontade.", bots: 0, speed: 1, time: 0, boss: false, pu: 3, pumax: 12, ev: 45 }
+    zen:     { name: "🧘 Treino", desc: "Sem bots: pratique à vontade.", bots: 0, speed: 1, time: 0, boss: false, pu: 3, pumax: 12, ev: 45 },
+    royale:  { name: "☠️ Battle Royale", desc: "14 bots e a zona vermelha fecha aos poucos. Seja a última cobra viva!", bots: 14, speed: 1, time: 0, boss: false, pu: 4, pumax: 10, ev: 45, shrink: true }
 };
 const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) {} return null; };
 let curTheme = THEMES[store("slither_theme")] ? store("slither_theme") : "forest";
@@ -1922,7 +2151,9 @@ function drawHat(c, type, x, y, r) {
         c.beginPath(); c.roundRect(x - r * 0.55, b - r * 1.15, r * 1.1, r * 0.95, r * 0.3); c.fill(); c.stroke();
         c.beginPath(); c.ellipse(x, b - r * 0.21, r * 1.4, r * 0.3, 0, 0, 6.2832); c.fill(); c.stroke();
         c.fillStyle = "#451a03"; c.fillRect(x - r * 0.5, b - r * 0.5, r, r * 0.16);
-    } else {
+    } else if (HAT_EXTRA[type]) {
+        HAT_EXTRA[type](c, x, b, r);
+    } else if (type === "top") {
         c.fillStyle = "#18181b";
         c.beginPath(); c.rect(x - r * 0.55, b - r * 1.38, r * 1.1, r * 1.2); c.fill(); c.stroke();
         c.beginPath(); c.ellipse(x, b - r * 0.18, r * 1.0, r * 0.25, 0, 0, 6.2832); c.fill(); c.stroke();
@@ -1937,6 +2168,7 @@ function refreshHatThumbs() {
         c.clearRect(0, 0, 64, 64);
         const hs = getPaletteSprites(selectedPalette).head, d = r * 2 * hs.ratio;
         c.drawImage(hs.canvas, x - d / 2, y - d / 2, d, d);
+        drawFace(c, cv.dataset.hat, x, y, r, 0);
         [-6, 6].forEach(s => {
             c.beginPath(); c.arc(x + 6, y + s, 4.5, 0, 6.2832); c.fillStyle = "#fff"; c.fill();
             c.beginPath(); c.arc(x + 8, y + s, 2.2, 0, 6.2832); c.fillStyle = "#081c0d"; c.fill();
@@ -1947,7 +2179,7 @@ function refreshHatThumbs() {
 function renderHatPicker() {
     const el = document.getElementById("hatPicker");
     el.innerHTML = "";
-    [["none", "Nenhum"], ["beanie", "Gorro"], ["cowboy", "Chapéu"], ["top", "Cartola"]].forEach(([key, label]) => {
+    [["none", "Nenhum"], ["beanie", "Gorro"], ["cowboy", "Chapéu"], ["top", "Cartola"], ["squid", "Lula 🦑"], ["spider", "Aranha"], ["robot", "Robô"], ["ninja", "Ninja"], ["crown", "Coroa"], ["wizard", "Mago"], ["pirate", "Pirata"], ["lizard", "Lagartixa"], ["rat", "Rato"], ["bear", "Urso"], ["dragon", "Dragão"], ["jaguar", "Onça"], ["skull", "Caveira"], ["gdragon", "Dragão verde"], ["chain", "Correntes"]].forEach(([key, label]) => {
         const b = document.createElement("button");
         b.type = "button";
         b.className = "tab-btn flex flex-col items-center rounded-xl bg-[#07190c] border border-green-700/50 p-1 text-green-200" + (key === selectedHat ? " active" : "");
@@ -2092,6 +2324,24 @@ function starShowerEvent() {
 }
 
 function updateEvents(dt) {
+    if (zoneOn && player) {
+        const was = zoneT;
+        zoneT += dt;
+        if (zoneT > 15) zoneHalf = Math.max(300, zoneHalf - dt * 18);
+        if (was < 15 && zoneT >= 15) announce("☠️ A ZONA VERMELHA ESTÁ FECHANDO!", "Fique dentro da área segura");
+        let bots = 0;
+        for (let i = 0; i < snakes.length; i++) if (snakes[i].alive && !snakes[i].isPlayer) bots++;
+        const left = zoneT < 15 ? Math.ceil(15 - zoneT) : 0;
+        const sig = bots + "_" + left;
+        if (sig !== zoneSig) {
+            zoneSig = sig;
+            timerChip.textContent = "☠️ Vivos: " + (bots + (player.alive ? 1 : 0)) + (left ? " • fecha em " + left + "s" : " • zona fechando");
+        }
+        if (player.alive && bots === 0) {
+            endReason = ["VITÓRIA! 👑", "Você foi a última cobra viva!"];
+            player.fx.shield = 0; player.die();
+        }
+    }
     if (modeTime > 0 && player && player.alive) {
         modeTime -= dt;
         const s = Math.max(0, Math.ceil(modeTime));
@@ -2159,7 +2409,8 @@ function initGame() {
     const M = MODES[curMode];
     powerUps = []; powerTimer = Math.min(5, M.pu); eventTimer = Math.min(35, M.ev); bossAlive = false; starShower = 0; curZoom = 1;
     modeTime = M.time; speedMul = M.speed; lastTimerS = -1; endReason = null;
-    timerChip.classList.toggle("hidden", !M.time);
+    zoneOn = !!M.shrink; zoneHalf = WORLD_SIZE / 2; zoneCx = zoneCy = WORLD_SIZE / 2; zoneT = 0; zoneSig = "";
+    timerChip.classList.toggle("hidden", !M.time && !M.shrink);
     powerChips.innerHTML = "";
     for (let i = 0; i < 5; i++) spawnPowerUp();
     snakes = [];
@@ -2177,7 +2428,8 @@ function initGame() {
 
     const playerName = playerNameInput.value.replace(/[<>&"'`]/g, "").trim() || "CobraFofa";
     player = new Snake(playerName, WORLD_SIZE / 2, WORLD_SIZE / 2, true, selectedPalette);
-    player.hat = selectedHat === "none" ? null : selectedHat;
+    player.face = FACE_EXTRA[selectedHat] ? selectedHat : null;
+    player.hat = (selectedHat === "none" || player.face) ? null : selectedHat;
     player.score = 25;
     snakes.push(player);
 
@@ -2637,6 +2889,7 @@ function drawMinimap() {
         minimapCtx.strokeStyle = "#fde047"; minimapCtx.lineWidth = 1.5;
         minimapCtx.beginPath(); minimapCtx.arc(starPos.x * scale, starPos.y * scale, 7, 0, 6.2832); minimapCtx.stroke();
     }
+    if (zoneOn) { minimapCtx.strokeStyle = "#ef4444"; minimapCtx.lineWidth = 2; minimapCtx.strokeRect((zoneCx - zoneHalf) * scale, (zoneCy - zoneHalf) * scale, zoneHalf * 2 * scale, zoneHalf * 2 * scale); }
     minimapCtx.strokeStyle = "#ffffff";
     minimapCtx.lineWidth = 1;
     minimapCtx.strokeRect(
@@ -2658,12 +2911,18 @@ function render(dt) {
     const halfW = (canvas.width * 0.5) / curZoom;
     const halfH = (canvas.height * 0.5) / curZoom;
 
+    let shX = 0, shY = 0;
+    if (shake > 0.3) {
+        shX = (Math.random() - 0.5) * shake * 2; shY = (Math.random() - 0.5) * shake * 2;
+        shake *= 1 - Math.min(1, dt * 9);
+    } else shake = 0;
     ctx.save();
-    ctx.translate(canvas.width * 0.5, canvas.height * 0.5);
+    ctx.translate(canvas.width * 0.5 + shX, canvas.height * 0.5 + shY);
     ctx.scale(curZoom, curZoom);
     ctx.translate(-canvas.width * 0.5, -canvas.height * 0.5);
 
     drawGrid(halfW, halfH);
+    if (zoneOn) drawZone(halfW, halfH);
 
     for (let i = 0; i < portalPairs.length; i++) portalPairs[i].draw(ctx, camera, halfW, halfH);
     for (let i = 0; i < obstacles.length; i++) obstacles[i].draw(ctx, camera, halfW, halfH);
@@ -2688,6 +2947,8 @@ function render(dt) {
     drawParticlesAndTexts(halfW, halfH);
     ctx.restore();
 
+    if (player && player.alive && isBoosting && player.score > 15) drawBoostFX();
+    if (zoneOn && player && player.alive) drawZoneWarn();
     if (frameCounter % 4 === 0) drawMinimap();
 }
 
@@ -2697,14 +2958,10 @@ function gameLoop(now) {
 
     if (gameState === "PLAYING") {
         frameCounter++;
-        if (dt > 0) {
-            fpsSmooth = fpsSmooth * 0.9 + (1 / dt) * 0.1;
-            if (frameCounter % 20 === 0) {
-                fpsCounter.textContent = `${Math.round(fpsSmooth)} FPS`;
-            }
-        }
         update(dt);
         render(dt);
+    } else if (gameState === "MENU" && !document.hidden) {
+        menuTick(dt);
     }
     requestAnimationFrame(gameLoop);
 }
@@ -2754,6 +3011,288 @@ homeButton.addEventListener("click", () => {
     zoomLevel = 1.0;
     drawPreview();
 });
+
+
+/* =========================
+   EFEITO DE TURBO (vinheta + linhas de velocidade)
+========================= */
+function drawZone(halfW, halfH) {
+    const ox = canvas.width * 0.5 - camera.x, oy = canvas.height * 0.5 - camera.y;
+    const x0 = zoneCx - zoneHalf + ox, y0 = zoneCy - zoneHalf + oy, s = zoneHalf * 2;
+    const pulse = 0.28 + Math.sin(performance.now() / 300) * 0.05;
+    ctx.save();
+    ctx.fillStyle = `rgba(220,38,38,${pulse})`;
+    ctx.beginPath(); ctx.rect(camera.x - halfW - 20 + ox, camera.y - halfH - 20 + oy, halfW * 2 + 40, halfH * 2 + 40); ctx.rect(x0, y0, s, s);
+    ctx.fill("evenodd");
+    ctx.strokeStyle = "#ef4444"; ctx.lineWidth = 10; ctx.setLineDash([26, 16]); ctx.lineDashOffset = -performance.now() / 40;
+    ctx.strokeRect(x0, y0, s, s);
+    ctx.restore();
+}
+function drawZoneWarn() {
+    const d = zoneHalf - Math.max(Math.abs(player.x - zoneCx), Math.abs(player.y - zoneCy));
+    if (d > 260) return;
+    ctx.fillStyle = `rgba(220,38,38,${Math.min(0.4, (1 - d / 260) * 0.4)})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+let _vig = null, _vigW = 0, _vigH = 0;
+function drawBoostFX() {
+    const w = canvas.width, h = canvas.height;
+    if (!_vig || _vigW !== w || _vigH !== h) {
+        _vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.35, w / 2, h / 2, Math.max(w, h) * 0.75);
+        _vig.addColorStop(0, "rgba(255,140,0,0)"); _vig.addColorStop(1, "rgba(255,90,0,0.35)");
+        _vigW = w; _vigH = h;
+    }
+    ctx.fillStyle = _vig; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 2; ctx.beginPath();
+    const cx = w / 2, cy = h / 2, R = Math.max(w, h) * 0.6;
+    for (let i = 0; i < 14; i++) {
+        const a = Math.random() * 6.2832, r0 = R * (0.45 + Math.random() * 0.2), r1 = r0 + R * (0.15 + Math.random() * 0.2);
+        ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    }
+    ctx.stroke();
+}
+
+/* =========================
+   MENU ANIMADO
+   - vitrine: cobrinha ondulando, comendo bolinhas, piscando e botando a língua
+   - fundo: cobras passeando e caçando comida
+========================= */
+const menuBg = document.getElementById("menuBg");
+const mbCtx = menuBg.getContext("2d");
+const modalLayerEl = document.getElementById("modalLayer");
+const modalPreviewEl = document.getElementById("modalPreview");
+const menuOrbs = [], menuSnakes = [], menuSparks = [];
+let menuT = 0;
+const pvOrbs = [], pvSparks = [];
+let pvT = 0, pvEat = 0, pvNext = 0.3;
+
+function palSegColor(p, i, n) {
+    return p.isRainbow ? RAINBOW_COLORS[(i * 5) % RAINBOW_COLORS.length]
+        : p.body[Math.min(Math.floor(i / n * p.body.length), p.body.length - 1)];
+}
+function drawSprite(c, color, neon, x, y, r, border, lw) {
+    const sp = getCircleSprite(color, neon, border || "#081c0d", lw || 2);
+    const d = r * 2 * sp.ratio;
+    c.drawImage(sp.canvas, x - d / 2, y - d / 2, d, d);
+}
+function drawEyes(c, x, y, ang, r, lx, ly, blink) {
+    const ex = Math.cos(ang), ey = Math.sin(ang);
+    for (const s of [-1, 1]) {
+        const px = x + ex * r * 0.35 - ey * r * 0.45 * s, py = y + ey * r * 0.35 + ex * r * 0.45 * s;
+        c.fillStyle = "#fff"; c.beginPath(); c.ellipse(px, py, r * 0.3, r * 0.3 * (blink ? 0.12 : 1), 0, 0, 6.2832); c.fill();
+        if (!blink) { c.fillStyle = "#081c0d"; c.beginPath(); c.arc(px + lx * r * 0.11, py + ly * r * 0.11, r * 0.15, 0, 6.2832); c.fill(); }
+    }
+}
+function addSparks(arr, x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+        const a = Math.random() * 6.2832, s = 30 + Math.random() * 60;
+        arr.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, c: color });
+    }
+}
+function stepSparks(c, arr, dt) {
+    for (let i = arr.length - 1; i >= 0; i--) {
+        const s = arr[i]; s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt * 2.4;
+        if (s.life <= 0) { arr.splice(i, 1); continue; }
+        c.globalAlpha = s.life; c.fillStyle = s.c;
+        c.beginPath(); c.arc(s.x, s.y, 1.5 + s.life * 2, 0, 6.2832); c.fill();
+    }
+    c.globalAlpha = 1;
+}
+
+/* ---- vitrine (preview) ---- */
+function drawPreviewAnim(dt) {
+    const p = selectedPalette, c = previewCtx, W = 280, H = 110, cy = H / 2;
+    pvT += dt;
+    c.clearRect(0, 0, W, H);
+
+    pvNext -= dt;
+    if (pvNext <= 0) {
+        pvNext = 0.9 + Math.random() * 0.8;
+        pvOrbs.push({ x: W + 8, y: cy + (Math.random() - 0.5) * 50, c: FOOD_COLORS[(Math.random() * 5) | 0], ph: Math.random() * 6 });
+    }
+
+    const N = 10, hx = W / 2 + 58, wave = pvT * 4.4;
+    pvEat = Math.max(0, pvEat - dt * 4);
+    const pulse = 1 + pvEat * 0.18;
+    const headY = cy + Math.sin(wave) * 4;
+
+    let target = null;
+    for (let i = pvOrbs.length - 1; i >= 0; i--) {
+        const o = pvOrbs[i]; o.x -= 70 * dt; o.ph += dt * 5;
+        const oy = o.y + Math.sin(o.ph) * 3;
+        if (o.x < hx + 24) { addSparks(pvSparks, o.x, oy, o.c, 7); pvEat = 1; pvOrbs.splice(i, 1); continue; }
+        if (!target || o.x < target.x) target = { x: o.x, y: oy };
+        drawSprite(c, o.c, true, o.x, oy, 6 + Math.sin(o.ph * 1.3), null, 0);
+    }
+
+    for (let i = 0; i < N; i++) {
+        const k = N - i;
+        const x = hx - k * 14;
+        const y = cy + Math.sin(wave - k * 0.62) * (3 + k * 1.3);
+        drawSprite(c, palSegColor(p, i, N), p.isNeon, x, y, 8 + (N - k) * 0.8, "#081c0d", 2);
+    }
+
+    const tp = (pvT % 3.2) / 0.45;
+    if (tp < 1) {
+        const L = 16 * Math.sin(tp * Math.PI), tx = hx + 19 * pulse;
+        c.strokeStyle = "#ef4444"; c.lineWidth = 3; c.lineCap = "round"; c.beginPath();
+        c.moveTo(tx, headY); c.lineTo(tx + L, headY);
+        c.moveTo(tx + L, headY); c.lineTo(tx + L + 5, headY - 4);
+        c.moveTo(tx + L, headY); c.lineTo(tx + L + 5, headY + 4); c.stroke();
+    }
+
+    const hr = 19 * pulse;
+    drawSprite(c, p.head, p.isNeon, hx, headY, hr, "#081c0d", 2.5);
+    drawFace(c, selectedHat, hx, headY, hr, Math.cos(wave) * 0.12);
+    let lx = 1, ly = 0;
+    if (target) { const dx = target.x - hx, dy = target.y - headY, d = Math.hypot(dx, dy) || 1; lx = dx / d; ly = dy / d; }
+    drawEyes(c, hx, headY, Math.cos(wave) * 0.12, hr, lx, ly, (pvT % 4) < 0.14);
+    drawHat(c, selectedHat, hx, headY + Math.sin(wave * 2) * 1.2, hr);
+
+    stepSparks(c, pvSparks, dt);
+    if (!modalLayerEl.classList.contains("hidden") && modalPreviewEl) {
+        const mc = modalPreviewEl.getContext("2d"); mc.clearRect(0, 0, 280, 110); mc.drawImage(previewCanvas, 0, 0);
+    }
+}
+
+/* ---- fundo do menu ---- */
+function mkMenuOrb() {
+    return { x: Math.random() * menuBg.width, y: Math.random() * menuBg.height, c: FOOD_COLORS[(Math.random() * 5) | 0], ph: Math.random() * 6, r: 4 + Math.random() * 3 };
+}
+function mkMenuSnake(i) {
+    const x = Math.random() * menuBg.width, y = Math.random() * menuBg.height, a = Math.random() * 6.2832, n = 16 + ((Math.random() * 10) | 0);
+    const segs = [];
+    for (let k = 0; k < n; k++) segs.push({ x: x - Math.cos(a) * k * 11, y: y - Math.sin(a) * k * 11 });
+    return { segs, a, sp: 70 + Math.random() * 40, t: Math.random() * 6, pal: i === 0 ? null : ALL_SNAKE_PALETTES[(i * 9 + 3) % ALL_SNAKE_PALETTES.length], r: 9 + Math.random() * 4, eat: 0 };
+}
+function menuInit() {
+    menuBg.width = window.innerWidth; menuBg.height = window.innerHeight;
+    const small = window.innerWidth < 640;
+    menuSnakes.length = 0; menuOrbs.length = 0;
+    for (let i = 0; i < (small ? 3 : 5); i++) menuSnakes.push(mkMenuSnake(i));
+    for (let i = 0; i < (small ? 18 : 32); i++) menuOrbs.push(mkMenuOrb());
+}
+function stepMenuSnake(s, dt) {
+    const h = s.segs[0], W = menuBg.width, H = menuBg.height;
+    s.t += dt; s.eat = Math.max(0, s.eat - dt);
+    let best = -1, bd = 260 * 260;
+    for (let i = 0; i < menuOrbs.length; i++) {
+        const dx = menuOrbs[i].x - h.x, dy = menuOrbs[i].y - h.y, d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i; }
+    }
+    s.look = best >= 0 ? Math.atan2(menuOrbs[best].y - h.y, menuOrbs[best].x - h.x) : s.a;
+    const edge = h.x < 50 || h.x > W - 50 || h.y < 50 || h.y > H - 50;
+    let rate = 1.4, ta = null;
+    if (edge) { ta = Math.atan2(H / 2 - h.y, W / 2 - h.x); rate = 4; }
+    else if (best >= 0) { ta = s.look; rate = 3.2; }
+    if (ta === null) s.a += Math.sin(s.t * 1.1 + s.r) * 1.4 * dt;
+    else {
+        let diff = ta - s.a; diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+        s.a += Math.max(-rate * dt, Math.min(rate * dt, diff));
+    }
+    if (best >= 0 && bd < 18 * 18) {
+        const o = menuOrbs[best]; addSparks(menuSparks, o.x, o.y, o.c, 6); menuOrbs[best] = mkMenuOrb(); s.eat = 0.3;
+    }
+    const sp = s.sp * (s.eat > 0 ? 1.5 : 1);
+    h.x += Math.cos(s.a) * sp * dt; h.y += Math.sin(s.a) * sp * dt;
+    for (let k = 1; k < s.segs.length; k++) {
+        const a = s.segs[k - 1], b = s.segs[k];
+        const dx = a.x - b.x, dy = a.y - b.y, d = Math.hypot(dx, dy) || 1;
+        b.x = a.x - dx / d * 11; b.y = a.y - dy / d * 11;
+    }
+}
+function drawMenuSnake(c, s) {
+    const p = s.pal || selectedPalette, n = s.segs.length;
+    const px = -Math.sin(s.a), py = Math.cos(s.a);
+    for (let k = n - 1; k >= 0; k--) {
+        const sg = s.segs[k], wob = Math.sin(menuT * 6 - k * 0.5) * 3;
+        const x = sg.x + px * wob, y = sg.y + py * wob;
+        const r = s.r * (0.65 + 0.35 * (1 - k / n)) * (k === 0 ? 1.15 : 1);
+        if (k === 0) drawSprite(c, p.head, p.isNeon, x, y, r, "#081c0d", 2.5);
+        else drawSprite(c, palSegColor(p, n - 1 - k, n), p.isNeon, x, y, r, "#081c0d", 2);
+    }
+    const hs = s.segs[0], hr = s.r * 1.15;
+    drawEyes(c, hs.x, hs.y, s.a, hr, Math.cos(s.look - s.a), Math.sin(s.look - s.a), (menuT * 0.8 + s.r) % 4 < 0.12);
+}
+function menuTick(dt) {
+    if (menuBg.width !== window.innerWidth || menuBg.height !== window.innerHeight || !menuSnakes.length) menuInit();
+    menuT += dt;
+    const c = mbCtx;
+    c.clearRect(0, 0, menuBg.width, menuBg.height);
+    for (let i = 0; i < menuOrbs.length; i++) {
+        const o = menuOrbs[i]; o.ph += dt * 2; o.y += Math.sin(o.ph) * 6 * dt;
+        c.globalAlpha = 0.7; drawSprite(c, o.c, true, o.x, o.y, o.r * (1 + 0.2 * Math.sin(o.ph * 2)), null, 0);
+    }
+    c.globalAlpha = 0.8;
+    for (let i = 0; i < menuSnakes.length; i++) { stepMenuSnake(menuSnakes[i], dt); drawMenuSnake(c, menuSnakes[i]); }
+    c.globalAlpha = 1;
+    stepSparks(c, menuSparks, dt);
+    drawPreviewAnim(dt);
+}
+
+
+/* =========================
+   MÚSICA (gerada no navegador, sem arquivos)
+   Menu: calma • Jogo: mais rápida. Silenciada pelo botão 🔊 / tecla M
+========================= */
+const MUSIC = { started: false, next: 0, step: 0, bar: 0, gain: null, noise: null };
+const CHORDS = [[48, 52, 55], [45, 48, 52], [41, 45, 48], [43, 47, 50]];
+const SCALE = [72, 74, 76, 79, 81, 84];
+const midiHz = n => 440 * Math.pow(2, (n - 69) / 12);
+
+function musicTone(t, midi, dur, type, vol) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type; o.frequency.value = midiHz(midi);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(MUSIC.gain); o.start(t); o.stop(t + dur + 0.03);
+}
+function musicKick(t) {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.12);
+    g.gain.setValueAtTime(0.16, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+    o.connect(g); g.connect(MUSIC.gain); o.start(t); o.stop(t + 0.16);
+}
+function musicHat(t) {
+    const s = audioCtx.createBufferSource(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+    s.buffer = MUSIC.noise; f.type = "highpass"; f.frequency.value = 7000;
+    g.gain.setValueAtTime(0.05, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    s.connect(f); f.connect(g); g.connect(MUSIC.gain); s.start(t); s.stop(t + 0.06);
+}
+function musicSchedule() {
+    if (!audioCtx || muted || document.hidden) return;
+    const now = audioCtx.currentTime, playing = gameState === "PLAYING";
+    if (MUSIC.next < now) MUSIC.next = now + 0.05;
+    const dur = 60 / (playing ? 132 : 92) / 2;
+    while (MUSIC.next < now + 0.25) {
+        const t = MUSIC.next, s = MUSIC.step, ch = CHORDS[MUSIC.bar % 4];
+        if (s === 0 || s === 4 || (playing && s === 6)) musicTone(t, ch[0], dur * 1.8, "triangle", 0.2);
+        musicTone(t, ch[[0, 1, 2, 1, 2, 1, 0, 1][s]] + 12, dur * 0.9, "square", 0.025);
+        if (playing) {
+            if (s === 0 || s === 4) musicKick(t);
+            if (s % 2) musicHat(t);
+            if (s === 2 || s === 5 || s === 7) musicTone(t, SCALE[(MUSIC.bar * 3 + s * 2) % SCALE.length], dur * 1.4, "square", 0.03);
+        } else if (s === 0 || s === 4) musicTone(t, ch[2] + 24, dur * 3, "sine", 0.03);
+        MUSIC.next += dur;
+        if (++MUSIC.step >= 8) { MUSIC.step = 0; MUSIC.bar++; }
+    }
+}
+function startMusic() {
+    if (MUSIC.started) return;
+    try {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        if (audioCtx.state === "suspended") audioCtx.resume();
+        MUSIC.gain = audioCtx.createGain(); MUSIC.gain.gain.value = 0.7; MUSIC.gain.connect(audioCtx.destination);
+        const len = audioCtx.sampleRate * 0.1, buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate), d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        MUSIC.noise = buf; MUSIC.started = true;
+        setInterval(musicSchedule, 40);
+    } catch (e) {}
+}
+["pointerdown", "keydown", "touchstart"].forEach(ev => window.addEventListener(ev, startMusic, { once: false, passive: true }));
+document.addEventListener("visibilitychange", () => { if (audioCtx && !document.hidden && audioCtx.state === "suspended") audioCtx.resume(); });
 
 requestAnimationFrame(gameLoop);
 </script>
